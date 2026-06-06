@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Snake Game</title>
+  <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: #111;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      font-family: 'Share Tech Mono', monospace;
+      color: #e5e5e5;
+    }
+
+    #sg-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+
+    h1 {
+      font-size: 22px;
+      letter-spacing: 0.2em;
+      color: #4ade80;
+      text-transform: uppercase;
+    }
+
+    #sg-hud {
+      display: flex;
+      gap: 2rem;
+      font-size: 13px;
+      color: #888;
+      letter-spacing: 0.08em;
+    }
+
+    #sg-hud span {
+      color: #e5e5e5;
+      font-weight: 500;
+    }
+
+    #sg-canvas {
+      border: 1.5px solid #333;
+      border-radius: 4px;
+      cursor: pointer;
+      display: block;
+      image-rendering: pixelated;
+    }
+
+    #sg-msg {
+      font-size: 12px;
+      color: #555;
+      letter-spacing: 0.06em;
+      height: 18px;
+      transition: color 0.3s;
+    }
+
+    #sg-msg.highlight {
+      color: #4ade80;
+    }
+
+    #sg-controls {
+      display: flex;
+      gap: 8px;
+    }
+
+    button {
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 12px;
+      background: transparent;
+      color: #888;
+      border: 1px solid #333;
+      padding: 6px 16px;
+      border-radius: 4px;
+      cursor: pointer;
+      letter-spacing: 0.08em;
+      transition: border-color 0.2s, color 0.2s;
+    }
+
+    button:hover {
+      border-color: #4ade80;
+      color: #4ade80;
+    }
+
+    #key-hint {
+      font-size: 11px;
+      color: #3a3a3a;
+      letter-spacing: 0.06em;
+    }
+  </style>
+</head>
+<body>
+
+<div id="sg-wrap">
+  <h1>🐍 Snake</h1>
+  <div id="sg-hud">
+    SCORE <span id="score-val">0</span>
+    &nbsp;|&nbsp;
+    SNAKES <span id="snake-val">1</span>
+    &nbsp;|&nbsp;
+    APPLES <span id="apple-val">0</span>
+  </div>
+  <canvas id="sg-canvas" width="420" height="420"></canvas>
+  <div id="sg-msg">use arrow keys or wasd to move</div>
+  <div id="sg-controls">
+    <button onclick="restartGame()">restart</button>
+  </div>
+  <div id="key-hint">click the snake to explode it ✦ new snake spawns from its remains</div>
+</div>
+
+<script>
+  const C = document.getElementById('sg-canvas');
+  const ctx = C.getContext('2d');
+  const COLS = 21, ROWS = 21, CELL = 20;
+
+  const SNAKE_COLORS = [
+    ['#4ade80', '#16a34a'],
+    ['#60a5fa', '#1d4ed8'],
+    ['#f472b6', '#be185d'],
+    ['#fb923c', '#c2410c'],
+    ['#a78bfa', '#6d28d9'],
+    ['#34d399', '#065f46'],
+    ['#fbbf24', '#92400e'],
+    ['#f87171', '#991b1b'],
+    ['#38bdf8', '#0369a1'],
+  ];
+
+  let snakes = [], apples = [], particles = [];
+  let colorIdx = 0, score = 0, appleTimer = 0, frame = 0;
+
+  function rnd(a, b) { return Math.floor(Math.random() * (b - a + 1)) + a; }
+  function cellKey(x, y) { return x + ',' + y; }
+
+  function allOccupied() {
+    const s = new Set();
+    snakes.forEach(sn => sn.body.forEach(p => s.add(cellKey(p.x, p.y))));
+    apples.forEach(a => s.add(cellKey(a.x, a.y)));
+    return s;
+  }
+
+  function spawnApple() {
+    const occ = allOccupied();
+    let tries = 0;
+    while (tries++ < 200) {
+      const x = rnd(0, COLS - 1), y = rnd(0, ROWS - 1);
+      if (!occ.has(cellKey(x, y))) { apples.push({ x, y }); break; }
+    }
+  }
+
+  function makeSnake(fromX, fromY, ci) {
+    ci = (ci == null ? colorIdx : ci);
+    colorIdx = (ci + 1) % SNAKE_COLORS.length;
+    return { body: [{ x: fromX, y: fromY }], dir: { x: 1, y: 0 }, nextDir: { x: 1, y: 0 }, colorIdx: ci, grow: 2 };
+  }
+
+  function restartGame() {
+    snakes = []; apples = []; particles = [];
+    score = 0; colorIdx = 0; appleTimer = 0; frame = 0;
+    snakes.push(makeSnake(10, 10, 0));
+    for (let i = 0; i < 3; i++) spawnApple();
+    updateHud();
+  }
+
+  function updateHud() {
+    document.getElementById('score-val').textContent = score;
+    document.getElementById('snake-val').textContent = snakes.length;
+    document.getElementById('apple-val').textContent = apples.length;
+  }
+
+  function showMsg(text, highlight) {
+    const el = document.getElementById('sg-msg');
+    el.textContent = text;
+    el.classList.toggle('highlight', !!highlight);
+    if (highlight) setTimeout(() => { el.textContent = 'use arrow keys or wasd to move'; el.classList.remove('highlight'); }, 2200);
+  }
+
+  function spawnExplosion(body, ci) {
+    const [h] = SNAKE_COLORS[ci % SNAKE_COLORS.length];
+    body.forEach(seg => {
+      for (let i = 0; i < 7; i++) {
+        const angle = Math.random() * Math.PI * 2, speed = 1.5 + Math.random() * 3.5;
+        particles.push({
+          x: seg.x * CELL + CELL / 2, y: seg.y * CELL + CELL / 2,
+          vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+          life: 1, color: h, size: 2 + Math.random() * 3
+        });
+      }
+    });
+  }
+
+  function tickSnake(sn) {
+    sn.dir = sn.nextDir;
+    const head = sn.body[0];
+    const nx = (head.x + sn.dir.x + COLS) % COLS;
+    const ny = (head.y + sn.dir.y + ROWS) % ROWS;
+
+    for (let sn2 of snakes) {
+      const start = (sn2 === sn) ? 1 : 0;
+      for (let i = start; i < sn2.body.length; i++) {
+        if (sn2.body[i].x === nx && sn2.body[i].y === ny) return 'dead';
+      }
+    }
+
+    sn.body.unshift({ x: nx, y: ny });
+    if (sn.grow > 0) { sn.grow--; } else { sn.body.pop(); }
+
+    for (let i = apples.length - 1; i >= 0; i--) {
+      if (apples[i].x === nx && apples[i].y === ny) {
+        apples.splice(i, 1);
+        sn.grow += 3;
+        score += 10;
+        updateHud();
+        spawnApple();
+      }
+    }
+    return 'ok';
+  }
+
+  function gameLoop() {
+    frame++;
+
+    if (frame % 8 === 0) {
+      const toRemove = [];
+      snakes.forEach((sn, i) => { if (tickSnake(sn) === 'dead') toRemove.push(i); });
+      toRemove.reverse().forEach(i => {
+        const body = snakes[i].body, oldCi = snakes[i].colorIdx;
+        spawnExplosion(body, oldCi);
+        const newCi = (oldCi + 1) % SNAKE_COLORS.length;
+        snakes.splice(i, 1);
+        if (snakes.length === 0) {
+          snakes.push(makeSnake(rnd(3, COLS - 4), rnd(3, ROWS - 4), newCi));
+          updateHud();
+        }
+      });
+    }
+
+    appleTimer++;
+    if (appleTimer >= 180) { spawnApple(); appleTimer = 0; updateHud(); }
+
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.x += p.vx; p.y += p.vy;
+      p.life -= 0.035; p.vx *= 0.93; p.vy *= 0.93;
+      if (p.life <= 0) particles.splice(i, 1);
+    }
+
+    draw();
+    requestAnimationFrame(gameLoop);
+  }
+
+  function draw() {
+    ctx.fillStyle = '#111';
+    ctx.fillRect(0, 0, C.width, C.height);
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.03)';
+    ctx.lineWidth = 0.5;
+    for (let x = 0; x <= COLS; x++) {
+      ctx.beginPath(); ctx.moveTo(x * CELL, 0); ctx.lineTo(x * CELL, ROWS * CELL); ctx.stroke();
+    }
+    for (let y = 0; y <= ROWS; y++) {
+      ctx.beginPath(); ctx.moveTo(0, y * CELL); ctx.lineTo(COLS * CELL, y * CELL); ctx.stroke();
+    }
+
+    apples.forEach(a => {
+      const cx = a.x * CELL + CELL / 2, cy = a.y * CELL + CELL / 2, r = CELL / 2 - 2;
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#22c55e';
+      ctx.fillRect(cx - 1, cy - r - 3, 2, 4);
+    });
+
+    snakes.forEach(sn => {
+      const [light, dark] = SNAKE_COLORS[sn.colorIdx % SNAKE_COLORS.length];
+      sn.body.forEach((seg, i) => {
+        const x = seg.x * CELL, y = seg.y * CELL;
+        ctx.fillStyle = i === 0 ? dark : light;
+        ctx.beginPath();
+        ctx.roundRect(x + 1, y + 1, CELL - 2, CELL - 2, 3);
+        ctx.fill();
+        if (i === 0) {
+          ctx.fillStyle = 'rgba(255,255,255,0.9)';
+          const ex = sn.dir.x, ey = sn.dir.y;
+          ctx.beginPath(); ctx.arc(x + CELL / 2 + ex * 3 + ey * 4, y + CELL / 2 + ey * 3 - ex * 4, 2, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(x + CELL / 2 + ex * 3 - ey * 4, y + CELL / 2 + ey * 3 + ex * 4, 2, 0, Math.PI * 2); ctx.fill();
+        }
+      });
+    });
+
+    particles.forEach(p => {
+      ctx.globalAlpha = p.life;
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  function cellFromMouse(e) {
+    const r = C.getBoundingClientRect();
+    return { x: Math.floor((e.clientX - r.left) / CELL), y: Math.floor((e.clientY - r.top) / CELL) };
+  }
+
+  C.addEventListener('click', e => {
+    const { x, y } = cellFromMouse(e);
+    for (let i = snakes.length - 1; i >= 0; i--) {
+      for (let seg of snakes[i].body) {
+        if (seg.x === x && seg.y === y) {
+          const body = snakes[i].body, oldCi = snakes[i].colorIdx;
+          spawnExplosion(body, oldCi);
+          const remains = body.filter((_, bi) => bi % 3 === 0);
+          snakes.splice(i, 1);
+          const newCi = (oldCi + 1) % SNAKE_COLORS.length;
+          const start = remains.length > 0
+            ? remains[Math.floor(remains.length / 2)]
+            : { x: rnd(3, COLS - 4), y: rnd(3, ROWS - 4) };
+          snakes.push(makeSnake(start.x, start.y, newCi));
+          score += 5;
+          updateHud();
+          showMsg('new snake spawned from the remains!', true);
+          return;
+        }
+      }
+    }
+  });
+
+  document.addEventListener('keydown', e => {
+    const dirs = {
+      ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 },
+      ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 },
+      w: { x: 0, y: -1 }, s: { x: 0, y: 1 },
+      a: { x: -1, y: 0 }, d: { x: 1, y: 0 }
+    };
+    const d = dirs[e.key];
+    if (d && snakes.length > 0) {
+      const sn = snakes[snakes.length - 1];
+      if (sn.body.length === 1 || (d.x !== -sn.dir.x || d.y !== -sn.dir.y)) sn.nextDir = d;
+      e.preventDefault();
+    }
+  });
+
+  restartGame();
+  gameLoop();
+</script>
+</body>
+</html>
